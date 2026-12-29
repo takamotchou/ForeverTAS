@@ -11,6 +11,7 @@
 #include "app/search_diagnostic.h"
 #include "app/system_file_dialog.h"
 #include "searches/option_settings_utils.h"
+#include "viewer/gamepad_input.h"
 #include "viewer/race_timeline_item.h"
 #include "viewer/race_viewer_controller.h"
 
@@ -500,6 +501,7 @@ int main(int argc, char **argv) {
     bool cameraShortcutKeysValid = false;
     bool freeCameraManualRoutingValid = false;
     bool selectedCarRenderingValid = false;
+    bool gamepadTakeoverBindingValid = false;
     QObject::connect(
             &engine,
             &QQmlApplicationEngine::objectCreationFailed,
@@ -8985,6 +8987,65 @@ int main(int argc, char **argv) {
                                             backspaceRespawnExecuted &&
                                             !viewer.manualDriving();
                                 }
+                                {
+                                    auto *const gamepad = viewer.gamepad();
+                                    const bool savedTakeOver = viewer.takeOverOnInput();
+                                    const bool savedViewerVisible =
+                                            forevertas::app::AppPreferences::Instance().viewerVisible();
+                                    QObject *const preferencesDialog =
+                                            root->findChild<QObject *>(
+                                                    QStringLiteral("preferencesDialog"));
+                                    const bool ready =
+                                            gamepad != nullptr &&
+                                            WaitUntil([&] { return quickWindow->isActive(); }, 3000) &&
+                                            savedViewerVisible && preferencesDialog != nullptr &&
+                                            !preferencesDialog->property("visible").toBool();
+                                    if (ready) {
+                                        if (viewer.manualDriving()) viewer.stopManualDrive();
+                                        viewer.setTakeOverOnInput(true);
+                                        viewer.pause();
+                                        viewer.play();
+                                        const bool playing = WaitUntil(
+                                                [&] { return viewer.playing() && gamepad->active(); },
+                                                3000);
+                                        int activeLosses = 0;
+                                        const QMetaObject::Connection connection =
+                                                QObject::connect(
+                                                        gamepad, &forevertas::viewer::GamepadInput::settingsChanged,
+                                                        &application,
+                                                        [&] {
+                                                            if (!gamepad->active()) ++activeLosses;
+                                                        });
+                                        if (playing) {
+                                            viewer.setGamepadInput(0, true, false);
+                                            QCoreApplication::processEvents();
+                                        }
+                                        QObject::disconnect(connection);
+                                        const bool takeoverStayedActive =
+                                                playing && viewer.manualDriving() &&
+                                                gamepad->active() && activeLosses == 0;
+                                        viewer.stopManualDrive();
+                                        viewer.pause();
+                                        viewer.setTakeOverOnInput(savedTakeOver);
+                                        forevertas::app::AppPreferences::Instance().setViewerVisible(false);
+                                        const bool hiddenDeactivated = WaitUntil(
+                                                [&] { return !gamepad->active(); }, 1000);
+                                        forevertas::app::AppPreferences::Instance().setViewerVisible(true);
+                                        const bool shownReactivated = WaitUntil(
+                                                [&] { return gamepad->active(); }, 1000);
+                                        gamepadTakeoverBindingValid =
+                                                takeoverStayedActive && hiddenDeactivated && shownReactivated;
+                                        if (!gamepadTakeoverBindingValid) {
+                                            std::cerr << "gamepad active binding failed: takeover="
+                                                      << takeoverStayedActive
+                                                      << ", hidden=" << hiddenDeactivated
+                                                      << ", shown=" << shownReactivated
+                                                      << ", activeLosses=" << activeLosses << '\n';
+                                        }
+                                    } else {
+                                        std::cerr << "gamepad active binding test could not run\n";
+                                    }
+                                }
 
                                 completed = true;
                                 exitCode =
@@ -9016,6 +9077,7 @@ int main(int argc, char **argv) {
                                                         editorStructure &&
                                                         cameraShortcutKeysValid &&
                                                         manualActionKeysValid &&
+                                                        gamepadTakeoverBindingValid &&
                                                         whiteboardIntegrated &&
                                                         fullBackgroundExportValid &&
                                                         whiteboardVisibilityRestored &&
@@ -9222,6 +9284,8 @@ int main(int argc, char **argv) {
                                             << freeCameraManualRoutingValid
                                             << ", manualActionKeys="
                                             << manualActionKeysValid
+                                            << ", gamepadTakeoverBinding="
+                                            << gamepadTakeoverBindingValid
                                             << ", selectedCar="
                                             << selectedCarRenderingValid
                                             << ", worldDrag="

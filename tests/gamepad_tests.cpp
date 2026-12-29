@@ -152,6 +152,45 @@ int main(int argc, char **argv) {
         Check(viewer.inputSample(viewer.currentTick()).steering == 23456.0f / 65536.0f,
               "takeover value did not survive simulation");
         viewer.stopManualDrive();
+        const auto takeoverId = SDL_AttachVirtualJoystick(&desc);
+        Check(takeoverId != 0, SDL_GetError());
+        SDL_Joystick *takeoverJoystick = SDL_OpenJoystick(takeoverId);
+        Check(takeoverJoystick != nullptr, SDL_GetError());
+        SDL_SetJoystickVirtualAxis(takeoverJoystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
+        SDL_SetJoystickVirtualAxis(takeoverJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
+        pad.setSelectedId(takeoverId);
+        Check(pad.selectedId() == takeoverId, "the takeover gamepad was not selected");
+        viewer.setSelectedRunId("preview");
+        viewer.setTimeMs(50);
+        viewer.play();
+        pad.setActive(true);
+        pad.poll();
+        SDL_SetJoystickVirtualAxis(takeoverJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767);
+        pad.poll();
+        advance();
+        Check(viewer.manualDriving() && viewer.manualAccelerate() &&
+              viewer.inputSample(viewer.currentTick()).accelerate > 0.99f,
+              "accelerate did not take over the playing race");
+        SDL_SetJoystickVirtualAxis(takeoverJoystick, SDL_GAMEPAD_AXIS_LEFTX, -32768);
+        SDL_SetJoystickVirtualButton(takeoverJoystick, SDL_GAMEPAD_BUTTON_EAST, true);
+        pad.poll();
+        advance();
+        const auto heldSample = viewer.inputSample(viewer.currentTick());
+        Check(heldSample.accelerate > 0.99f && heldSample.brake > 0.99f && heldSample.steering < 0,
+              "other controls stopped reaching the race while accelerate stayed held");
+        SDL_SetJoystickVirtualAxis(takeoverJoystick, SDL_GAMEPAD_AXIS_LEFTX, 0);
+        SDL_SetJoystickVirtualButton(takeoverJoystick, SDL_GAMEPAD_BUTTON_EAST, false);
+        SDL_SetJoystickVirtualAxis(takeoverJoystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
+        pad.poll();
+        SDL_SetJoystickVirtualButton(takeoverJoystick, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        pad.poll();
+        advance();
+        Check(viewer.manualAccelerate(), "held controls did not work after releasing to neutral");
+        SDL_CloseJoystick(takeoverJoystick);
+        SDL_DetachVirtualJoystick(takeoverId);
+        pad.poll();
+        pad.setActive(false);
+        viewer.stopManualDrive();
         std::cout << "virtual gamepad, focus/disconnect, precedence, replay and takeover passed\n";
         return 0;
     } catch (const std::exception &error) {

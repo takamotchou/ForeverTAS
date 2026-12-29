@@ -318,9 +318,7 @@ ApplicationWindow {
         property: "active"
         value: window.active && Preferences.viewerVisible &&
                (!window.shutdown || !window.shutdown.closing) &&
-               !preferencesDialog.visible &&
-               (window.viewer.manualDriving ||
-                (window.viewer.takeOverOnInput && window.viewer.playing))
+               !preferencesDialog.visible
     }
 
     Component.onCompleted: {
